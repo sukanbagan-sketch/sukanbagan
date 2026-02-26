@@ -1,0 +1,1699 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import React, { useState } from 'react';
+import * as XLSX from 'xlsx';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState('Papan Markah');
+  const [isAdmin, setIsAdmin] = useState(false);
+
+  // State untuk Tetapan Sekolah
+  const [schoolName, setSchoolName] = useState('Sukan Sekolah');
+  const [schoolYear, setSchoolYear] = useState('2026');
+  
+  // State sementara untuk input (sebelum klik simpan)
+  const [tempSchoolName, setTempSchoolName] = useState('Sukan Sekolah');
+  const [tempSchoolYear, setTempSchoolYear] = useState('2026');
+
+  // State untuk status Kira Markah Tambahan
+  const [isMerentasDesaActive, setIsMerentasDesaActive] = useState(false);
+  const [isSukantaraActive, setIsSukantaraActive] = useState(false);
+  const [tempMerentasDesaActive, setTempMerentasDesaActive] = useState(false);
+  const [tempSukantaraActive, setTempSukantaraActive] = useState(false);
+
+  // State untuk Rumah Sukan
+  const initialHouses = [
+    { id: 1, name: 'Rumah Merah', color: 'bg-red-500', rank: 1, score: 0, e: 0, p: 0, g: 0, dot: 'text-red-500', visible: true, merentasDesa: 0, sukantara: 0 },
+    { id: 2, name: 'Rumah Biru', color: 'bg-blue-500', rank: 2, score: 0, e: 0, p: 0, g: 0, dot: 'text-blue-500', visible: true, merentasDesa: 0, sukantara: 0 },
+    { id: 3, name: 'Rumah Kuning', color: 'bg-yellow-500', rank: 3, score: 0, e: 0, p: 0, g: 0, dot: 'text-yellow-500', visible: true, merentasDesa: 0, sukantara: 0 },
+    { id: 4, name: 'Rumah Hijau', color: 'bg-green-500', rank: 4, score: 0, e: 0, p: 0, g: 0, dot: 'text-green-500', visible: true, merentasDesa: 0, sukantara: 0 },
+  ];
+  
+  const [houses, setHouses] = useState(initialHouses);
+  const [tempHouses, setTempHouses] = useState(initialHouses);
+  
+  // State untuk maklum balas butang simpan
+  const [isHouseSaved, setIsHouseSaved] = useState(false);
+  const [isSchoolSaved, setIsSchoolSaved] = useState(false);
+  const [isMarksSaved, setIsMarksSaved] = useState(false);
+
+  // State untuk Popup Anugerah (Ranking)
+  const [showOlahragawan, setShowOlahragawan] = useState(false);
+  const [showOlahragawati, setShowOlahragawati] = useState(false);
+  const [showHarapanLelaki, setShowHarapanLelaki] = useState(false);
+  const [showHarapanPerempuan, setShowHarapanPerempuan] = useState(false);
+
+  // State untuk Popup Admin
+  const [showSchoolSettings, setShowSchoolSettings] = useState(false);
+  const [showHouseSettings, setShowHouseSettings] = useState(false);
+  const [showEventLimitSettings, setShowEventLimitSettings] = useState(false);
+  const [showAwardCriteria, setShowAwardCriteria] = useState(false);
+
+  // State untuk Kriteria Anugerah
+  const [awardCriteria, setAwardCriteria] = useState({
+    main: { categories: 'A, L18, P18', years: '5, 6', logic: 'OR' },
+    hope: { categories: 'B, L15, P15', years: '3, 4', logic: 'OR' }
+  });
+  const [tempAwardCriteria, setTempAwardCriteria] = useState({
+    main: { categories: 'A, L18, P18', years: '5, 6', logic: 'OR' },
+    hope: { categories: 'B, L15, P15', years: '3, 4', logic: 'OR' }
+  });
+
+  // State untuk Had Acara
+  const [eventLimits, setEventLimits] = useState({ individual: 3, team: 2, enabled: false });
+  const [tempEventLimits, setTempEventLimits] = useState({ individual: 3, team: 2, enabled: false });
+
+  // State untuk Data Upload
+  const [uploadedStudents, setUploadedStudents] = useState<any[]>([]);
+  const [uploadedEvents, setUploadedEvents] = useState<any[]>([]);
+
+  // State Data Kekal (Selepas Simpan)
+  const [students, setStudents] = useState<any[]>([]);
+  const [events, setEvents] = useState<any[]>([]);
+  const [registrations, setRegistrations] = useState<any[]>([]); // { eventId: string, studentIds: string[] }
+
+  // State untuk Popup Semakan Status
+  const [showStatusPopup, setShowStatusPopup] = useState(false);
+
+  // State untuk Pendaftaran Peserta
+  const [selectedEventId, setSelectedEventId] = useState('');
+  const [registrationFilterHouse, setRegistrationFilterHouse] = useState('');
+  const [registrationFilterClass, setRegistrationFilterClass] = useState('');
+  const [registrationSearchName, setRegistrationSearchName] = useState('');
+  const [currentSelections, setCurrentSelections] = useState<string[]>([]);
+  const [showRegistrationSuccess, setShowRegistrationSuccess] = useState(false);
+
+  const normalizeGender = (g: string) => {
+    if (!g) return '';
+    g = String(g).toUpperCase();
+    if (g === 'L' || g === 'M' || g.includes('LELAKI')) return 'L';
+    if (g === 'P' || g === 'F' || g.includes('PEREMPUAN')) return 'P';
+    return g;
+  };
+
+  const cleanCategory = (cat: any) => {
+    if (!cat) return '';
+    let s = String(cat).toUpperCase();
+    // Normalize Lelaki -> L, Perempuan -> P
+    s = s.replace(/\bLELAKI\b/g, 'L').replace(/\bPEREMPUAN\b/g, 'P');
+    // Remove non-alphanumeric
+    return s.replace(/[^A-Z0-9]/g, '');
+  };
+
+  const getEventGender = (event: any) => {
+    if (!event) return 'ALL';
+    const text = (String(event.name || '') + ' ' + String(event.category || '')).toUpperCase();
+    
+    // Check for explicit keywords
+    if (text.includes('LELAKI') || text.includes('PEREMPUAN')) {
+      if (text.includes('LELAKI')) return 'L';
+      if (text.includes('PEREMPUAN')) return 'P';
+    }
+    
+    // Check for (L) or (P)
+    if (text.includes('(L)') || text.includes('(P)')) {
+      if (text.includes('(L)')) return 'L';
+      if (text.includes('(P)')) return 'P';
+    }
+
+    // Check for category starting with L or P
+    if (event.category) {
+      const cat = String(event.category).toUpperCase().trim();
+      if (cat.startsWith('L')) return 'L';
+      if (cat.startsWith('P')) return 'P';
+    }
+
+    // Check for L followed by number (e.g. L12) in name
+    if (/\bL\s*\d+/.test(text)) return 'L';
+    if (/\bP\s*\d+/.test(text)) return 'P';
+
+    return 'ALL';
+  };
+
+  const updateTempHouseName = (id: number, newName: string) => {
+    setTempHouses(tempHouses.map(h => h.id === id ? { ...h, name: newName } : h));
+  };
+
+  const updateTempHouseVisible = (id: number, visible: boolean) => {
+    setTempHouses(tempHouses.map(h => h.id === id ? { ...h, visible } : h));
+  };
+
+  const updateTempAdditionalMark = (id: number, type: 'merentasDesa' | 'sukantara', value: string) => {
+    const numValue = parseInt(value) || 0;
+    setTempHouses(tempHouses.map(h => h.id === id ? { ...h, [type]: numValue } : h));
+  };
+
+  // Helper to normalize keys
+  const normalizeKeys = (data: any[], type: 'students' | 'events') => {
+    return data.map(item => {
+      const newItem: any = {};
+      Object.keys(item).forEach(key => {
+        const lowerKey = key.toLowerCase().trim();
+        if (type === 'students') {
+          if (lowerKey === 'nama' || lowerKey === 'name') newItem.name = item[key];
+          else if (lowerKey === 'kelas' || lowerKey === 'class') newItem.class = item[key];
+          else if (lowerKey === 'jantina' || lowerKey === 'gender') newItem.gender = item[key];
+          else if (lowerKey === 'rumah' || lowerKey === 'house' || lowerKey === 'rumah sukan') newItem.house = item[key];
+          else if (lowerKey === 'kategori' || lowerKey === 'category' || lowerKey === 'cat') newItem.category = item[key];
+          else newItem[lowerKey] = item[key]; // Keep other keys
+        } else {
+          if (lowerKey === 'no acara' || lowerKey === 'kod' || lowerKey === 'code' || lowerKey === 'no') newItem.id = item[key];
+          else if (lowerKey === 'nama acara' || lowerKey === 'nama' || lowerKey === 'name' || lowerKey === 'acara') newItem.name = item[key];
+          else if (lowerKey === 'kategori' || lowerKey === 'category' || lowerKey === 'cat') newItem.category = item[key];
+          else newItem[lowerKey] = item[key]; // Keep other keys
+        }
+      });
+
+      // Fallback: If house is missing for students, try to use the 4th column (index 3)
+      if (type === 'students') {
+        const keys = Object.keys(item);
+        if (!newItem.house && keys.length >= 4) {
+          newItem.house = item[keys[3]];
+        }
+        // Fallback: If category is missing for students, try to use the 5th column (index 4) - Column E
+        if (!newItem.category && keys.length >= 5) {
+          newItem.category = item[keys[4]];
+        }
+      }
+
+      // Fallback: If category is missing for events, try to extract from name
+      if (type === 'events' && !newItem.category && newItem.name) {
+        const name = String(newItem.name).toUpperCase();
+        
+        // Pattern 1: L12, P12, L 12, P 12
+        const match1 = name.match(/\b([LP])\s*(\d+)\b/);
+        if (match1) {
+          newItem.category = match1[1] + match1[2];
+        } else {
+          // Pattern 2: Lelaki 12, Perempuan 12
+          const match2 = name.match(/\b(LELAKI|PEREMPUAN)\s*(\d+)\b/);
+          if (match2) {
+            const gender = match2[1] === 'LELAKI' ? 'L' : 'P';
+            newItem.category = gender + match2[2];
+          } else {
+             // Pattern 3: (L12), (P12)
+             const match3 = name.match(/\(([LP])\s*(\d+)\)/);
+             if (match3) {
+               newItem.category = match3[1] + match3[2];
+             }
+          }
+        }
+      }
+
+      return newItem;
+    });
+  };
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>, type: 'students' | 'events') => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      const bstr = evt.target?.result;
+      const wb = XLSX.read(bstr, { type: 'binary' });
+      const wsname = wb.SheetNames[0];
+      const ws = wb.Sheets[wsname];
+      const data = XLSX.utils.sheet_to_json(ws);
+      
+      if (type === 'students') {
+        const normalized = normalizeKeys(data, 'students');
+        setUploadedStudents(normalized);
+      } else {
+        const normalized = normalizeKeys(data, 'events');
+        setUploadedEvents(normalized);
+      }
+    };
+    reader.readAsBinaryString(file);
+  };
+
+  const generateStudentCard = (student: any) => {
+    const doc = new jsPDF();
+    
+    // Background
+    doc.setFillColor(240, 240, 240);
+    doc.rect(0, 0, 210, 297, 'F');
+
+    // Header
+    doc.setFillColor(31, 41, 55);
+    doc.rect(10, 10, 190, 30, 'F');
+    
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(22);
+    doc.text(schoolName, 105, 25, { align: 'center' });
+    doc.setFontSize(12);
+    doc.text(`KAD PESERTA SUKAN TAHUNAN ${schoolYear}`, 105, 35, { align: 'center' });
+
+    // Student Info Box
+    doc.setDrawColor(0);
+    doc.setFillColor(255, 255, 255);
+    doc.rect(10, 50, 190, 80, 'FD');
+
+    doc.setTextColor(0, 0, 0);
+    doc.setFontSize(16);
+    doc.text(`NAMA: ${student.name || '-'}`, 20, 70);
+    doc.text(`KELAS: ${student.class || '-'}`, 20, 85);
+    doc.text(`RUMAH: ${student.house || '-'}`, 20, 100);
+    doc.text(`JANTINA: ${student.gender || '-'}`, 20, 115);
+
+    // Events Section
+    doc.setFillColor(31, 41, 55);
+    doc.rect(10, 140, 190, 10, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(12);
+    doc.text("ACARA YANG DISERTAI", 105, 147, { align: 'center' });
+
+    // Get registered events
+    const studentEvents = registrations
+      .filter(r => r.studentIds.includes(student.id || student.name)) // Fallback to name if ID missing
+      .map(r => {
+        const event = events.find(e => e.id === r.eventId);
+        return event ? `${event.id} - ${event.name} (${event.category})` : r.eventId;
+      });
+
+    autoTable(doc, {
+      startY: 155,
+      head: [['Bil', 'Acara']],
+      body: studentEvents.length > 0 
+        ? studentEvents.map((ev, i) => [i + 1, ev])
+        : [['-', 'Tiada acara didaftarkan']],
+      theme: 'grid',
+      headStyles: { fillColor: [55, 65, 81] },
+      margin: { left: 10, right: 10 }
+    });
+
+    // Footer
+    const pageHeight = doc.internal.pageSize.height;
+    doc.setFontSize(10);
+    doc.setTextColor(100);
+    doc.text("Cetakan Komputer - Tandatangan tidak diperlukan", 105, pageHeight - 10, { align: 'center' });
+
+    doc.save(`Kad_Peserta_${student.name || 'Student'}.pdf`);
+  };
+
+  const generateJudgeForm = (event: any) => {
+    const doc = new jsPDF();
+    const eventRegistrations = registrations.find(r => String(r.eventId) === String(event.id));
+    const registeredStudentIds = eventRegistrations ? eventRegistrations.studentIds : [];
+    
+    // Filter and sort students
+    const eventStudents = students
+      .filter(s => registeredStudentIds.includes(s.id || s.name))
+      .sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+
+    const isHighJump = String(event.name).toUpperCase().includes('LOMPAT TINGGI');
+
+    // Header
+    doc.setFontSize(14);
+    doc.text((schoolName || 'Sukan Sekolah').toUpperCase(), 105, 15, { align: 'center' });
+    doc.setFontSize(12);
+    doc.text(`KEJOHANAN SUKAN TAHUNAN ${schoolYear || ''}`, 105, 22, { align: 'center' });
+    
+    doc.setFontSize(11);
+    doc.text(`NO ACARA: ${event.id || '-'}`, 14, 35);
+    doc.text(`ACARA: ${String(event.name || '').toUpperCase()}`, 105, 35, { align: 'center' });
+    doc.text(`KATEGORI: ${event.category || '-'}`, 196, 35, { align: 'right' });
+
+    // Table
+    if (isHighJump) {
+       autoTable(doc, {
+        startY: 40,
+        head: [['BIL', 'NAMA PESERTA', 'NO PESERTA', 'RUMAH\nSUKAN', '1', '2', '3', '4', '5', 'LOMPATAN\nTERTINGGI', 'KEDUDUKAN']],
+        body: eventStudents.map((s, i) => [
+          i + 1,
+          s.name,
+          s.no || s.id || '', 
+          s.house || '',
+          '', '', '', '', '', '', ''
+        ]),
+        theme: 'grid',
+        styles: { fontSize: 9, cellPadding: 2, lineColor: [0, 0, 0], lineWidth: 0.1, textColor: [0, 0, 0], valign: 'middle' },
+        headStyles: { fillColor: [255, 255, 255], textColor: [0, 0, 0], fontStyle: 'bold', lineWidth: 0.1, halign: 'center' },
+        columnStyles: {
+          0: { halign: 'center', cellWidth: 10 }, // BIL
+          1: { cellWidth: 'auto' }, // NAMA
+          2: { halign: 'center', cellWidth: 20 }, // NO
+          3: { halign: 'center', cellWidth: 20 }, // RUMAH
+          4: { cellWidth: 10 }, 5: { cellWidth: 10 }, 6: { cellWidth: 10 }, 7: { cellWidth: 10 }, 8: { cellWidth: 10 }, // 1-5
+          9: { cellWidth: 25, halign: 'center' }, // TERTINGGI
+          10: { cellWidth: 25, halign: 'center' } // KEDUDUKAN
+        }
+      });
+    } else {
+      autoTable(doc, {
+        startY: 40,
+        head: [['BIL', 'NAMA PESERTA', 'NO PESERTA', 'RUMAH', 'KEPUTUSAN', 'KEDUDUKAN', 'CATATAN']],
+        body: eventStudents.map((s, i) => [
+          i + 1,
+          s.name,
+          s.no || s.id || '',
+          s.house || '',
+          '', '', ''
+        ]),
+        theme: 'grid',
+        styles: { fontSize: 10, cellPadding: 3, lineColor: [0, 0, 0], lineWidth: 0.1, textColor: [0, 0, 0], valign: 'middle' },
+        headStyles: { fillColor: [240, 240, 240], textColor: [0, 0, 0], fontStyle: 'bold', lineWidth: 0.1, halign: 'center' },
+        columnStyles: {
+          0: { halign: 'center', cellWidth: 15 },
+          2: { halign: 'center', cellWidth: 25 },
+          3: { halign: 'center', cellWidth: 25 },
+          4: { cellWidth: 30 },
+          5: { cellWidth: 30 },
+        }
+      });
+    }
+
+    // Footer
+    const pageHeight = doc.internal.pageSize.height;
+    doc.setFontSize(10);
+    doc.text("Tandatangan Hakim: __________________________", 14, pageHeight - 20);
+    doc.text("Tandatangan Ketua Hakim: __________________________", 120, pageHeight - 20);
+
+    doc.save(`Borang_Hakim_${event.id}_${String(event.name).replace(/\s+/g, '_')}.pdf`);
+  };
+
+  const navItems = [
+    { name: 'Papan Markah', icon: '📊' },
+    { name: 'Senarai Atlet', icon: '🏃‍♂️' },
+    { name: 'Ranking', icon: '🥇' },
+    { name: 'Daftar Peserta', icon: '📝' },
+    { name: 'Jadual', icon: '🗓️' },
+    ...(isAdmin ? [{ name: 'Tetapan', icon: '⚙️' }] : [])
+  ];
+
+  const renderAdminPanel = () => (
+    <div className="space-y-6 col-span-1 lg:col-span-2">
+      
+      {/* 1. Tetapan Khas (Popups) */}
+      <div className="bg-[#1f2937] border border-gray-800 rounded-xl p-6 shadow-xl space-y-8">
+        <div>
+          <div className="flex items-center gap-3 mb-4">
+            <span className="text-xl">⚙️</span>
+            <h2 className="text-lg font-bold">Tetapan Khas</h2>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <button 
+              onClick={() => setShowSchoolSettings(true)}
+              className="bg-gray-700 hover:bg-gray-600 transition-colors border border-gray-600 px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 shadow-sm"
+            >
+              🏫 Tetapan Sekolah
+            </button>
+            <button 
+              onClick={() => setShowHouseSettings(true)}
+              className="bg-gray-700 hover:bg-gray-600 transition-colors border border-gray-600 px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 shadow-sm"
+            >
+              🏠 Tetapan Rumah
+            </button>
+            <button 
+              onClick={() => setShowEventLimitSettings(true)}
+              className="bg-gray-700 hover:bg-gray-600 transition-colors border border-gray-600 px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 shadow-sm"
+            >
+              🚦 Had Acara
+            </button>
+            <button 
+              onClick={() => setShowAwardCriteria(true)}
+              className="bg-gray-700 hover:bg-gray-600 transition-colors border border-gray-600 px-4 py-3 rounded-lg text-sm font-medium flex items-center justify-center gap-2 shadow-sm"
+            >
+              🏆 Kriteria Anugerah
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Modals for Admin Settings */}
+      {showSchoolSettings && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-[#1f2937] border border-gray-700 rounded-2xl p-6 max-w-md w-full shadow-2xl relative">
+            <button onClick={() => setShowSchoolSettings(false)} className="absolute top-4 right-4 text-gray-400 hover:text-white">✕</button>
+            <h3 className="text-xl font-bold mb-4 flex items-center gap-2">🏫 Tetapan Sekolah</h3>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-1">Nama Sekolah</label>
+                <input 
+                  type="text" 
+                  value={tempSchoolName}
+                  onChange={(e) => setTempSchoolName(e.target.value)}
+                  className="w-full bg-[#374151] border border-gray-700 rounded-md p-2.5 text-white focus:outline-none focus:border-blue-500" 
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-300 mb-1">Tahun</label>
+                <input 
+                  type="text" 
+                  value={tempSchoolYear}
+                  onChange={(e) => setTempSchoolYear(e.target.value)}
+                  className="w-full bg-[#374151] border border-gray-700 rounded-md p-2.5 text-white focus:outline-none focus:border-blue-500" 
+                />
+              </div>
+              <button 
+                onClick={() => {
+                  setSchoolName(tempSchoolName);
+                  setSchoolYear(tempSchoolYear);
+                  setIsSchoolSaved(true);
+                  setTimeout(() => setIsSchoolSaved(false), 2000);
+                  setShowSchoolSettings(false);
+                }}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-md font-bold mt-2"
+              >
+                Simpan Tetapan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showHouseSettings && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-[#1f2937] border border-gray-700 rounded-2xl p-6 max-w-2xl w-full shadow-2xl relative max-h-[90vh] overflow-y-auto">
+            <button onClick={() => setShowHouseSettings(false)} className="absolute top-4 right-4 text-gray-400 hover:text-white">✕</button>
+            <h3 className="text-xl font-bold mb-4 flex items-center gap-2">🏠 Tetapan Rumah Sukan</h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+              {tempHouses.map(h => (
+                <div key={h.id} className="bg-[#111827] border border-gray-800 rounded-lg p-4">
+                  <label className={`block text-sm font-bold mb-2 ${h.dot}`}>{h.name}</label>
+                  <input 
+                    type="text" 
+                    value={h.name} 
+                    onChange={(e) => updateTempHouseName(h.id, e.target.value)}
+                    className="w-full bg-[#374151] border border-gray-700 rounded-md p-2 text-white mb-2 focus:outline-none focus:border-blue-500" 
+                  />
+                  <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
+                    <input 
+                      type="checkbox" 
+                      checked={h.visible}
+                      onChange={(e) => updateTempHouseVisible(h.id, e.target.checked)}
+                      className="w-4 h-4 rounded bg-gray-900 border-gray-700 text-blue-500" 
+                    />
+                    Papar di Dashboard
+                  </label>
+                </div>
+              ))}
+            </div>
+            <button 
+              onClick={() => {
+                setHouses(tempHouses.map(h => ({...h})));
+                setShowHouseSettings(false);
+              }}
+              className="w-full bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-md font-bold"
+            >
+              Simpan Rumah Sukan
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showEventLimitSettings && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-[#1f2937] border border-gray-700 rounded-2xl p-6 max-w-md w-full shadow-2xl relative">
+            <button onClick={() => setShowEventLimitSettings(false)} className="absolute top-4 right-4 text-gray-400 hover:text-white">✕</button>
+            <h3 className="text-xl font-bold mb-4 flex items-center gap-2">🚦 Tetapan Had Acara</h3>
+            <div className="bg-[#111827] border border-gray-800 rounded-lg p-5">
+              <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer mb-4">
+                <input 
+                  type="checkbox" 
+                  checked={tempEventLimits.enabled}
+                  onChange={(e) => setTempEventLimits({...tempEventLimits, enabled: e.target.checked})}
+                  className="w-4 h-4 rounded bg-gray-900 border-gray-700 text-blue-500" 
+                />
+                Aktifkan Had Acara
+              </label>
+              <div className={`space-y-4 ${!tempEventLimits.enabled ? 'opacity-50 pointer-events-none' : ''}`}>
+                <div>
+                  <label className="block text-xs font-medium text-gray-400 mb-1">Had Individu</label>
+                  <input 
+                    type="number" 
+                    value={tempEventLimits.individual}
+                    onChange={(e) => setTempEventLimits({...tempEventLimits, individual: parseInt(e.target.value) || 0})}
+                    className="w-full bg-[#374151] border border-gray-700 rounded-md p-2 text-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-400 mb-1">Had Pasukan</label>
+                  <input 
+                    type="number" 
+                    value={tempEventLimits.team}
+                    onChange={(e) => setTempEventLimits({...tempEventLimits, team: parseInt(e.target.value) || 0})}
+                    className="w-full bg-[#374151] border border-gray-700 rounded-md p-2 text-white"
+                  />
+                </div>
+              </div>
+              <button 
+                onClick={() => {
+                  setEventLimits(tempEventLimits);
+                  setShowEventLimitSettings(false);
+                }}
+                className="w-full mt-4 bg-blue-600 hover:bg-blue-700 text-white py-2 rounded-md text-sm font-bold"
+              >
+                Simpan Had Acara
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showAwardCriteria && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-white text-gray-900 rounded-2xl p-6 max-w-lg w-full shadow-2xl relative">
+            <button onClick={() => setShowAwardCriteria(false)} className="absolute top-4 right-4 text-gray-400 hover:text-gray-600">✕</button>
+            
+            <div className="flex items-center gap-2 mb-1">
+              <span className="text-2xl">🏆</span>
+              <h3 className="text-xl font-bold">Kriteria Anugerah</h3>
+            </div>
+            <p className="text-gray-500 text-sm mb-6">Tetapkan syarat pemilihan pemenang.</p>
+
+            <div className="space-y-4">
+              {/* Olahragawan / Olahragawati */}
+              <div className="bg-yellow-50 border border-yellow-200 rounded-xl p-4">
+                <h4 className="font-bold text-yellow-800 mb-3">Olahragawan / Olahragawati</h4>
+                <div className="grid grid-cols-2 gap-3 mb-3">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 mb-1">Kategori Dibenarkan</label>
+                    <input 
+                      type="text" 
+                      value={tempAwardCriteria.main.categories}
+                      onChange={(e) => setTempAwardCriteria({...tempAwardCriteria, main: {...tempAwardCriteria.main, categories: e.target.value}})}
+                      className="w-full border border-gray-300 rounded p-2 text-sm focus:border-blue-500 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 mb-1">Tahun Dibenarkan</label>
+                    <input 
+                      type="text" 
+                      value={tempAwardCriteria.main.years}
+                      onChange={(e) => setTempAwardCriteria({...tempAwardCriteria, main: {...tempAwardCriteria.main, years: e.target.value}})}
+                      className="w-full border border-gray-300 rounded p-2 text-sm focus:border-blue-500 outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 text-sm text-gray-600">
+                  <span className="font-bold text-xs text-gray-500">Syarat Gabungan:</span>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input 
+                      type="radio" 
+                      name="mainLogic" 
+                      checked={tempAwardCriteria.main.logic === 'OR'} 
+                      onChange={() => setTempAwardCriteria({...tempAwardCriteria, main: {...tempAwardCriteria.main, logic: 'OR'}})}
+                    /> ATAU (Salah satu)
+                  </label>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input 
+                      type="radio" 
+                      name="mainLogic" 
+                      checked={tempAwardCriteria.main.logic === 'AND'} 
+                      onChange={() => setTempAwardCriteria({...tempAwardCriteria, main: {...tempAwardCriteria.main, logic: 'AND'}})}
+                    /> DAN (Mesti kedua-dua)
+                  </label>
+                </div>
+                <p className="text-[10px] text-gray-400 mt-2 italic">Masukkan kod kategori dipisahkan dengan koma (contoh: L18, P18).</p>
+              </div>
+
+              {/* Atlet Harapan */}
+              <div className="bg-purple-50 border border-purple-200 rounded-xl p-4">
+                <h4 className="font-bold text-purple-800 mb-3">Atlet Harapan (Lelaki & Perempuan)</h4>
+                <div className="grid grid-cols-2 gap-3 mb-3">
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 mb-1">Kategori Dibenarkan</label>
+                    <input 
+                      type="text" 
+                      value={tempAwardCriteria.hope.categories}
+                      onChange={(e) => setTempAwardCriteria({...tempAwardCriteria, hope: {...tempAwardCriteria.hope, categories: e.target.value}})}
+                      className="w-full border border-gray-300 rounded p-2 text-sm focus:border-blue-500 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-gray-500 mb-1">Tahun Dibenarkan</label>
+                    <input 
+                      type="text" 
+                      value={tempAwardCriteria.hope.years}
+                      onChange={(e) => setTempAwardCriteria({...tempAwardCriteria, hope: {...tempAwardCriteria.hope, years: e.target.value}})}
+                      className="w-full border border-gray-300 rounded p-2 text-sm focus:border-blue-500 outline-none"
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 text-sm text-gray-600">
+                  <span className="font-bold text-xs text-gray-500">Syarat Gabungan:</span>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input 
+                      type="radio" 
+                      name="hopeLogic" 
+                      checked={tempAwardCriteria.hope.logic === 'OR'} 
+                      onChange={() => setTempAwardCriteria({...tempAwardCriteria, hope: {...tempAwardCriteria.hope, logic: 'OR'}})}
+                    /> ATAU
+                  </label>
+                  <label className="flex items-center gap-1 cursor-pointer">
+                    <input 
+                      type="radio" 
+                      name="hopeLogic" 
+                      checked={tempAwardCriteria.hope.logic === 'AND'} 
+                      onChange={() => setTempAwardCriteria({...tempAwardCriteria, hope: {...tempAwardCriteria.hope, logic: 'AND'}})}
+                    /> DAN
+                  </label>
+                </div>
+                <p className="text-[10px] text-gray-400 mt-2 italic">Masukkan kod kategori dipisahkan dengan koma (contoh: L12, P12).</p>
+              </div>
+
+              <button 
+                onClick={() => {
+                  setAwardCriteria(tempAwardCriteria);
+                  setShowAwardCriteria(false);
+                }}
+                className="w-full bg-blue-600 hover:bg-blue-700 text-white py-3 rounded-xl font-bold shadow-lg transition-transform active:scale-95"
+              >
+                Simpan Kriteria
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. Markah Tambahan */}
+      <div className="bg-[#1f2937] border border-gray-800 rounded-xl p-6 shadow-xl">
+         <div className="flex items-center gap-3 mb-6">
+            <span className="text-xl text-yellow-500">⭐</span>
+            <h2 className="text-lg font-bold">Markah Tambahan (Keseluruhan)</h2>
+         </div>
+         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+            <div className="bg-[#111827] border border-gray-800 rounded-xl p-5">
+              <div className="flex justify-between items-center mb-5">
+                 <h3 className="font-bold text-green-400 text-lg">Merentas Desa</h3>
+                 <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
+                    <input 
+                      type="checkbox" 
+                      checked={tempMerentasDesaActive}
+                      onChange={(e) => setTempMerentasDesaActive(e.target.checked)}
+                      className="w-4 h-4 rounded bg-gray-900 border-gray-700 text-blue-500" 
+                    /> 
+                    Kira dalam keputusan
+                 </label>
+              </div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                 {tempHouses.map(h => (
+                   <div key={`merentas-${h.id}`}>
+                     <label className={`block text-xs font-medium mb-1 ${h.dot}`}>{h.name}</label>
+                     <input 
+                       type="number" 
+                       value={h.merentasDesa}
+                       onChange={(e) => updateTempAdditionalMark(h.id, 'merentasDesa', e.target.value)}
+                       className="w-full bg-[#374151] border border-gray-700 rounded-md p-2 text-white focus:outline-none focus:border-blue-500" 
+                     />
+                   </div>
+                 ))}
+              </div>
+            </div>
+            <div className="bg-[#111827] border border-gray-800 rounded-xl p-5">
+              <div className="flex justify-between items-center mb-5">
+                 <h3 className="font-bold text-yellow-400 text-lg">Sukantara</h3>
+                 <label className="flex items-center gap-2 text-sm text-gray-300 cursor-pointer">
+                    <input 
+                      type="checkbox" 
+                      checked={tempSukantaraActive}
+                      onChange={(e) => setTempSukantaraActive(e.target.checked)}
+                      className="w-4 h-4 rounded bg-gray-900 border-gray-700 text-blue-500" 
+                    /> 
+                    Kira dalam keputusan
+                 </label>
+              </div>
+              <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+                 {tempHouses.map(h => (
+                   <div key={`sukantara-${h.id}`}>
+                     <label className={`block text-xs font-medium mb-1 ${h.dot}`}>{h.name}</label>
+                     <input 
+                       type="number" 
+                       value={h.sukantara}
+                       onChange={(e) => updateTempAdditionalMark(h.id, 'sukantara', e.target.value)}
+                       className="w-full bg-[#374151] border border-gray-700 rounded-md p-2 text-white focus:outline-none focus:border-blue-500" 
+                     />
+                   </div>
+                 ))}
+              </div>
+            </div>
+         </div>
+         <button 
+            onClick={() => {
+              setHouses(tempHouses.map(h => ({...h})));
+              setIsMerentasDesaActive(tempMerentasDesaActive);
+              setIsSukantaraActive(tempSukantaraActive);
+              setIsMarksSaved(true);
+              setTimeout(() => setIsMarksSaved(false), 2000);
+            }}
+            className={`w-full ${isMarksSaved ? 'bg-green-600 hover:bg-green-700' : 'bg-blue-600 hover:bg-blue-700'} transition-colors text-white px-4 py-3 rounded-md text-sm font-bold flex items-center justify-center gap-2 shadow-md`}
+         >
+            {isMarksSaved ? '✅ Berjaya Disimpan' : '💾 Simpan Markah Tambahan'}
+         </button>
+      </div>
+
+      {/* 3. Muat Naik Data (Uploaders) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        
+        {/* Murid */}
+        <div className="bg-[#1f2937] border border-gray-800 rounded-xl p-5 shadow-xl flex flex-col">
+          <div className="flex items-center gap-3 mb-5">
+            <span className="text-xl">👨‍👩‍👧‍👦</span>
+            <h2 className="font-bold text-lg">Muat Naik Murid (Excel/CSV)</h2>
+          </div>
+          <div className="flex items-center gap-3 mb-4">
+            <input 
+              type="file" 
+              accept=".xlsx, .xls, .csv"
+              onChange={(e) => handleFileUpload(e, 'students')}
+              className="block w-full text-sm text-gray-400 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-blue-600 file:text-white hover:file:bg-blue-700"
+            />
+          </div>
+          {uploadedStudents.length > 0 && (
+            <div className="mb-4 bg-[#111827] p-3 rounded-lg border border-gray-700 max-h-40 overflow-y-auto">
+              <p className="text-xs text-green-400 mb-2">✅ {uploadedStudents.length} rekod dijumpai</p>
+              <table className="w-full text-xs text-left text-gray-300">
+                <thead>
+                  <tr>
+                    <th className="p-1 border-b border-gray-700">NAMA</th>
+                    <th className="p-1 border-b border-gray-700">KELAS</th>
+                    <th className="p-1 border-b border-gray-700">JANTINA</th>
+                    <th className="p-1 border-b border-gray-700">RUMAH</th>
+                    <th className="p-1 border-b border-gray-700">KATEGORI</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {uploadedStudents.slice(0, 5).map((row: any, i) => (
+                    <tr key={i}>
+                      <td className="p-1 border-b border-gray-800">{row.name || '-'}</td>
+                      <td className="p-1 border-b border-gray-800">{row.class || '-'}</td>
+                      <td className="p-1 border-b border-gray-800">{row.gender || '-'}</td>
+                      <td className="p-1 border-b border-gray-800">{row.house || '-'}</td>
+                      <td className="p-1 border-b border-gray-800">{row.category || '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {uploadedStudents.length > 5 && <p className="text-xs text-gray-500 mt-1 italic">...dan {uploadedStudents.length - 5} lagi</p>}
+            </div>
+          )}
+          <div className="flex gap-2 mb-2">
+            <button 
+              onClick={() => {
+                if (uploadedStudents.length > 0) {
+                  setStudents(uploadedStudents);
+                  setUploadedStudents([]);
+                  alert(`Berjaya menyimpan ${uploadedStudents.length} data murid!`);
+                } else {
+                  alert('Tiada data murid untuk disimpan.');
+                }
+              }}
+              className="flex-1 bg-green-600 hover:bg-green-700 transition-colors text-white py-2 rounded-md font-bold text-sm shadow-sm"
+            >
+              Simpan Data Murid
+            </button>
+            <button onClick={() => setUploadedStudents([])} className="bg-red-600 hover:bg-red-700 transition-colors px-4 py-2 rounded-md shadow-sm">🗑️</button>
+          </div>
+        </div>
+
+        {/* Acara */}
+        <div className="bg-[#1f2937] border border-gray-800 rounded-xl p-5 shadow-xl flex flex-col">
+          <div className="flex items-center gap-3 mb-5">
+            <span className="text-xl">🗓️</span>
+            <h2 className="font-bold text-lg">Muat Naik Acara (Excel/CSV)</h2>
+          </div>
+          <div className="flex items-center gap-3 mb-4">
+            <input 
+              type="file" 
+              accept=".xlsx, .xls, .csv"
+              onChange={(e) => handleFileUpload(e, 'events')}
+              className="block w-full text-sm text-gray-400 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-purple-500 file:text-white hover:file:bg-purple-600"
+            />
+          </div>
+          {uploadedEvents.length > 0 && (
+            <div className="mb-4 bg-[#111827] p-3 rounded-lg border border-gray-700 max-h-40 overflow-y-auto">
+              <p className="text-xs text-green-400 mb-2">✅ {uploadedEvents.length} rekod dijumpai</p>
+              <table className="w-full text-xs text-left text-gray-300">
+                <thead>
+                  <tr>
+                    <th className="p-1 border-b border-gray-700">KOD</th>
+                    <th className="p-1 border-b border-gray-700">ACARA</th>
+                    <th className="p-1 border-b border-gray-700">KATEGORI</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {uploadedEvents.slice(0, 5).map((row: any, i) => (
+                    <tr key={i}>
+                      <td className="p-1 border-b border-gray-800">{row.id || '-'}</td>
+                      <td className="p-1 border-b border-gray-800">{row.name || '-'}</td>
+                      <td className="p-1 border-b border-gray-800">{row.category || '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {uploadedEvents.length > 5 && <p className="text-xs text-gray-500 mt-1 italic">...dan {uploadedEvents.length - 5} lagi</p>}
+            </div>
+          )}
+          <div className="flex gap-2 mb-3">
+            <button 
+              onClick={() => {
+                if (uploadedEvents.length > 0) {
+                  setEvents(uploadedEvents);
+                  setUploadedEvents([]);
+                  alert(`Berjaya menyimpan ${uploadedEvents.length} data acara!`);
+                } else {
+                  alert('Tiada data acara untuk disimpan.');
+                }
+              }}
+              className="flex-1 bg-green-600 hover:bg-green-700 transition-colors text-white py-2 rounded-md font-bold text-sm shadow-sm"
+            >
+              Simpan Data Acara
+            </button>
+            <button onClick={() => setUploadedEvents([])} className="bg-red-600 hover:bg-red-700 transition-colors px-4 py-2 rounded-md shadow-sm">🗑️</button>
+          </div>
+        </div>
+      </div>
+
+      {/* 4. Daftar & Edit Peserta (MOVED TO TAB) */}
+
+      {/* 5. Rekod Keputusan */}
+      <div className="bg-[#1f2937] border border-gray-800 rounded-xl p-6 shadow-xl space-y-6">
+        <div className="flex items-center gap-3">
+          <span className="text-xl text-blue-400">🥇</span>
+          <h2 className="font-bold text-lg text-blue-400">Rekod Keputusan</h2>
+        </div>
+        
+        <div>
+          <label className="block text-xs font-bold text-gray-400 mb-2">1. Pilih Acara</label>
+          <select className="w-full bg-[#111827] border border-gray-700 rounded-md p-3 text-sm text-white focus:outline-none focus:border-blue-500 transition-colors appearance-none shadow-inner">
+            <option>Pilih Acara...</option>
+          </select>
+        </div>
+        
+        <div className="pt-2">
+          <h3 className="font-bold text-sm text-white mb-3">Senarai Acara Selesai (Rekod Keputusan)</h3>
+          <div className="border border-gray-700 rounded-lg overflow-hidden shadow-sm">
+            <table className="w-full text-left text-sm border-collapse">
+              <thead className="bg-[#374151] text-gray-300">
+                <tr>
+                  <th className="p-3.5 font-bold">Acara</th>
+                  <th className="p-3.5 font-bold text-right">Tindakan</th>
+                </tr>
+              </thead>
+              <tbody className="bg-[#111827]">
+                <tr>
+                  <td colSpan={2} className="p-6 text-center text-gray-500 italic">Tiada acara selesai.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="pt-2">
+          <div className="flex items-center gap-3 mb-3">
+             <span className="bg-blue-600 text-white text-xs font-bold px-2 py-1 rounded shadow-sm">Saringan</span>
+             <h3 className="font-bold text-sm text-white">Rekod Keputusan Saringan</h3>
+          </div>
+          <div className="border border-gray-700 rounded-lg overflow-hidden shadow-sm">
+            <table className="w-full text-left text-sm border-collapse">
+              <thead className="bg-[#374151] text-gray-300">
+                <tr>
+                  <th className="p-3.5 font-bold">Acara</th>
+                  <th className="p-3.5 font-bold text-center">Masa Rekod</th>
+                  <th className="p-3.5 font-bold text-right">Tindakan</th>
+                </tr>
+              </thead>
+              <tbody className="bg-[#111827]">
+                <tr>
+                  <td colSpan={3} className="p-6 text-center text-gray-500 italic">Tiada keputusan saringan.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* 6. Cetak Dokumen */}
+      <div className="bg-[#1f2937] border border-gray-800 rounded-xl p-6 shadow-xl">
+        <div className="flex items-center gap-3 mb-6">
+          <span className="text-xl">🖨️</span>
+          <h2 className="font-bold text-lg">Cetak Dokumen</h2>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+           <button className="bg-[#6366f1] hover:bg-[#4f46e5] transition-colors rounded-xl p-10 flex flex-col items-center justify-center gap-4 text-white shadow-lg transform hover:-translate-y-1">
+              <span className="text-4xl drop-shadow-md">🏃‍♂️</span>
+              <span className="font-bold text-xl tracking-tight">Cetak Borang Balapan (Track)</span>
+              <span className="text-sm text-indigo-200 font-medium">Lari Pecut, 4x100m, dll</span>
+           </button>
+           <button className="bg-[#10b981] hover:bg-[#059669] transition-colors rounded-xl p-10 flex flex-col items-center justify-center gap-4 text-white shadow-lg transform hover:-translate-y-1">
+              <span className="text-4xl drop-shadow-md">⚾</span>
+              <span className="font-bold text-xl tracking-tight">Cetak Borang Padang (Field)</span>
+              <span className="text-sm text-emerald-200 font-medium">Lompat Jauh, Lontar Peluru, dll</span>
+           </button>
+        </div>
+      </div>
+
+    </div>
+  );
+
+  const renderRegistrationPanel = () => (
+    <div className="col-span-1 lg:col-span-2 space-y-6">
+      <div className="bg-[#1f2937] border border-gray-800 rounded-xl p-6 shadow-xl relative z-10">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <span className="text-xl">📋</span>
+            <h2 className="font-bold text-lg text-white">Daftar & Edit Peserta Acara</h2>
+          </div>
+          <button 
+            onClick={() => setShowStatusPopup(true)}
+            className="bg-[#374151] hover:bg-gray-600 transition-colors border border-gray-600 px-4 py-2 rounded-md text-sm font-bold flex items-center justify-center gap-2 shadow-sm text-white"
+          >
+            🔍 Semakan Status <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse"></span>
+          </button>
+        </div>
+      </div>
+      
+      {/* Popup Semakan Status */}
+      {showStatusPopup && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-[#1f2937] border border-gray-700 rounded-2xl p-6 max-w-4xl w-full shadow-2xl relative max-h-[90vh] overflow-y-auto flex flex-col">
+            <button onClick={() => setShowStatusPopup(false)} className="absolute top-4 right-4 text-gray-400 hover:text-white z-10">✕</button>
+            
+            <div className="flex items-center gap-3 mb-6 border-b border-gray-700 pb-4">
+              <span className="text-2xl">🔍</span>
+              <div>
+                <h3 className="text-xl font-bold text-white">Semakan Status Pendaftaran</h3>
+                <p className="text-sm text-gray-400">Pantau status pendaftaran acara dan cetak borang hakim.</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 flex-1 overflow-y-auto">
+              {/* Senarai Belum Daftar */}
+              <div className="bg-[#111827] border border-red-900/30 rounded-xl overflow-hidden flex flex-col">
+                <div className="bg-red-900/20 p-4 border-b border-red-900/30 flex justify-between items-center">
+                  <h4 className="font-bold text-red-400 flex items-center gap-2">
+                    ❌ Belum Didaftarkan
+                  </h4>
+                  <span className="bg-red-900/50 text-red-300 text-xs px-2 py-1 rounded-full font-mono">
+                    {events.filter(e => !registrations.some(r => String(r.eventId) === String(e.id))).length}
+                  </span>
+                </div>
+                <div className="p-2 overflow-y-auto max-h-[400px]">
+                  {events.filter(e => !registrations.some(r => String(r.eventId) === String(e.id))).length > 0 ? (
+                    <table className="w-full text-left text-xs">
+                      <tbody className="divide-y divide-gray-800">
+                        {events.filter(e => !registrations.some(r => String(r.eventId) === String(e.id))).map((e, i) => (
+                          <tr key={i} className="hover:bg-gray-800/50">
+                            <td className="p-3 text-gray-300 font-mono w-16">{e.id}</td>
+                            <td className="p-3 text-gray-300">{e.name}</td>
+                            <td className="p-3 text-right">
+                              <span className="text-gray-500 text-[10px] uppercase tracking-wider">{e.category}</span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <p className="text-center text-gray-500 py-8 italic text-sm">Semua acara telah didaftarkan!</p>
+                  )}
+                </div>
+              </div>
+
+              {/* Senarai Selesai Daftar */}
+              <div className="bg-[#111827] border border-green-900/30 rounded-xl overflow-hidden flex flex-col">
+                <div className="bg-green-900/20 p-4 border-b border-green-900/30 flex justify-between items-center">
+                  <h4 className="font-bold text-green-400 flex items-center gap-2">
+                    ✅ Selesai Didaftarkan
+                  </h4>
+                  <span className="bg-green-900/50 text-green-300 text-xs px-2 py-1 rounded-full font-mono">
+                    {events.filter(e => registrations.some(r => String(r.eventId) === String(e.id))).length}
+                  </span>
+                </div>
+                <div className="p-2 overflow-y-auto max-h-[400px]">
+                  {events.filter(e => registrations.some(r => String(r.eventId) === String(e.id))).length > 0 ? (
+                    <table className="w-full text-left text-xs">
+                      <tbody className="divide-y divide-gray-800">
+                        {events.filter(e => registrations.some(r => String(r.eventId) === String(e.id))).map((e, i) => (
+                          <tr key={i} className="hover:bg-gray-800/50 group">
+                            <td className="p-3 text-gray-300 font-mono w-16">{e.id}</td>
+                            <td className="p-3 text-gray-300">
+                              <div>{e.name}</div>
+                              <div className="text-[10px] text-gray-500 mt-0.5">{e.category}</div>
+                            </td>
+                            <td className="p-3 text-right">
+                              <button 
+                                onClick={() => generateJudgeForm(e)}
+                                className="bg-blue-600 hover:bg-blue-700 text-white text-[10px] font-bold px-3 py-1.5 rounded shadow-sm flex items-center gap-1 ml-auto transition-colors"
+                              >
+                                🖨️ Borang Hakim
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  ) : (
+                    <div className="text-center py-8">
+                      <p className="text-gray-500 italic text-sm">Tiada acara selesai didaftarkan.</p>
+                      <p className="text-xs text-gray-600 mt-1">Sila daftar peserta untuk acara dahulu.</p>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      
+      {eventLimits.enabled && (
+        <div className="bg-blue-900/30 border border-blue-800 rounded-xl p-4 flex items-center gap-3">
+          <span className="text-2xl">ℹ️</span>
+          <div>
+            <h3 className="font-bold text-blue-400 text-sm">Had Acara Aktif</h3>
+            <p className="text-xs text-gray-300">
+              Setiap peserta dihadkan kepada <strong>{eventLimits.individual}</strong> acara individu dan <strong>{eventLimits.team}</strong> acara pasukan.
+            </p>
+          </div>
+        </div>
+      )}
+
+      <div className="bg-[#111827] border border-gray-800 rounded-xl p-8 shadow-inner flex flex-col items-center pt-8 relative z-0 min-h-[500px]">
+         <div className="w-full max-w-4xl">
+            <div className="mb-8 text-center">
+              <p className="mb-2 text-sm font-medium text-gray-300">Pilih Acara untuk Menguruskan Pendaftaran:</p>
+              <select 
+                value={selectedEventId}
+                onChange={(e) => {
+                  const newEventId = e.target.value;
+                  setSelectedEventId(newEventId);
+                  // Load existing registrations
+                  const existing = registrations.find(r => r.eventId === newEventId);
+                  setCurrentSelections(existing ? existing.studentIds : []);
+                  // Reset filters
+                  setRegistrationFilterHouse('');
+                  setRegistrationFilterClass('');
+                }}
+                className="w-full max-w-2xl mx-auto block bg-[#1f2937] border border-gray-700 rounded-lg p-3 text-white focus:outline-none focus:border-blue-500 transition-colors shadow-sm appearance-none"
+              >
+                <option value="">-- Sila Pilih Acara --</option>
+                {events.map((ev, i) => (
+                  <option key={i} value={ev.id}>{ev.name} ({ev.category})</option>
+                ))}
+              </select>
+            </div>
+
+            {selectedEventId && (
+              <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 space-y-6">
+                
+                {/* Active Filters Info */}
+                {(() => {
+                  const event = events.find(e => e.id === selectedEventId);
+                  const eventGender = getEventGender(event);
+                  const eventCategory = event?.category ? String(event.category).trim().toUpperCase() : null;
+                  
+                  return (
+                    <div className="bg-blue-900/20 border border-blue-800 rounded-lg p-4 flex flex-wrap items-center gap-6 text-sm">
+                      <div className="flex items-center gap-2">
+                        <span className="text-blue-400 font-bold">🎯 Syarat Kelayakan:</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-gray-400">Jantina:</span>
+                        <span className={`font-mono font-bold px-2 py-0.5 rounded ${
+                          eventGender === 'L' ? 'bg-blue-900/50 text-blue-400' : 
+                          eventGender === 'P' ? 'bg-pink-900/50 text-pink-400' : 
+                          'bg-gray-700 text-gray-300'
+                        }`}>
+                          {eventGender === 'ALL' ? 'MENGIKUT JANTINA' : eventGender}
+                        </span>
+                      </div>
+                      {eventCategory && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-gray-400">Kategori:</span>
+                          <span className="font-mono font-bold bg-yellow-900/30 text-yellow-400 px-2 py-0.5 rounded border border-yellow-700/30">
+                            {eventCategory}
+                          </span>
+                        </div>
+                      )}
+                      <div className="ml-auto text-xs text-gray-500 italic">
+                        *Senarai murid ditapis secara automatik berdasarkan syarat ini.
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Filters */}
+                <div className="bg-[#1f2937] p-4 rounded-xl border border-gray-700 flex flex-wrap gap-4 items-center justify-between">
+                  <div className="flex gap-4 flex-1 flex-wrap">
+                    <div className="flex-1 min-w-[200px]">
+                       <label className="block text-xs font-bold text-gray-500 mb-1">Carian Nama</label>
+                       <input 
+                         type="text"
+                         placeholder="Cari nama murid..."
+                         value={registrationSearchName}
+                         onChange={(e) => setRegistrationSearchName(e.target.value)}
+                         className="w-full bg-[#111827] border border-gray-600 rounded p-2 text-sm text-white focus:border-blue-500 outline-none"
+                       />
+                    </div>
+                    <div className="flex-1 min-w-[150px]">
+                      <label className="block text-xs font-bold text-gray-500 mb-1">Tapis Rumah Sukan</label>
+                      <select 
+                        value={registrationFilterHouse}
+                        onChange={(e) => setRegistrationFilterHouse(e.target.value)}
+                        className="w-full bg-[#111827] border border-gray-600 rounded p-2 text-sm text-white"
+                      >
+                        <option value="">Semua Rumah</option>
+                        {Array.from(new Set(students.map(s => s.house).filter(Boolean))).sort().map((h: any) => (
+                          <option key={h} value={h}>{h}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="flex-1 min-w-[150px]">
+                      <label className="block text-xs font-bold text-gray-500 mb-1">Tapis Kelas</label>
+                      <select 
+                        value={registrationFilterClass}
+                        onChange={(e) => setRegistrationFilterClass(e.target.value)}
+                        className="w-full bg-[#111827] border border-gray-600 rounded p-2 text-sm text-white"
+                      >
+                        <option value="">Semua Kelas</option>
+                        {Array.from(new Set(students.map(s => s.class).filter(Boolean))).sort().map((c: any) => (
+                          <option key={c} value={c}>{c}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-xs text-gray-400">Dipilih:</p>
+                    <p className="text-2xl font-bold text-blue-400">{currentSelections.length} <span className="text-sm font-normal text-gray-500">peserta</span></p>
+                  </div>
+                </div>
+
+                {/* Student List */}
+                <div className="bg-[#1f2937] border border-gray-700 rounded-xl overflow-hidden max-h-[500px] overflow-y-auto">
+                  <table className="w-full text-left text-sm text-gray-300">
+                    <thead className="bg-[#374151] text-white uppercase tracking-wider text-xs sticky top-0 z-10 shadow-md">
+                      <tr>
+                        <th className="p-4 w-16 text-center">
+                          Pilih
+                        </th>
+                        <th className="p-4 font-bold">Nama Murid</th>
+                        <th className="p-4 font-bold">Kelas</th>
+                        <th className="p-4 font-bold">Jantina</th>
+                        <th className="p-4 font-bold">Rumah</th>
+                        <th className="p-4 font-bold">Kategori</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800 bg-[#111827]">
+                      {students
+                        .filter(student => {
+                          const event = events.find(e => e.id === selectedEventId);
+                          const eventGender = getEventGender(event);
+                          const studentGender = normalizeGender(student.gender);
+                          
+                          // 1. Filter by Gender
+                          if (eventGender !== 'ALL' && eventGender !== studentGender) return false;
+                          
+                          // 2. Filter by Category (Strict Match with cleaning)
+                          if (event?.category) {
+                            if (!student.category) return false; // Student MUST have a category if event has one
+                            
+                            const evCat = cleanCategory(event.category);
+                            const stCat = cleanCategory(student.category);
+                            
+                            if (evCat !== stCat) return false;
+                          }
+
+                          // 3. Manual Filters
+                          if (registrationFilterHouse && student.house !== registrationFilterHouse) return false;
+                          if (registrationFilterClass && student.class !== registrationFilterClass) return false;
+                          
+                          // 4. Search by Name
+                          if (registrationSearchName && !String(student.name).toLowerCase().includes(registrationSearchName.toLowerCase())) return false;
+
+                          return true;
+                        })
+                        .map((student, i) => {
+                          const studentId = student.id || student.name;
+                          const isSelected = currentSelections.includes(studentId);
+                          return (
+                            <tr 
+                              key={i} 
+                              className={`transition-colors cursor-pointer ${isSelected ? 'bg-blue-900/20 hover:bg-blue-900/30' : 'hover:bg-gray-800/50'}`}
+                              onClick={() => {
+                                if (isSelected) {
+                                  setCurrentSelections(prev => prev.filter(id => id !== studentId));
+                                } else {
+                                  setCurrentSelections(prev => [...prev, studentId]);
+                                }
+                              }}
+                            >
+                              <td className="p-4 text-center">
+                                <input 
+                                  type="checkbox" 
+                                  checked={isSelected}
+                                  onChange={() => {}} // Handled by tr onClick
+                                  className="w-5 h-5 rounded bg-gray-700 border-gray-600 text-blue-600 focus:ring-blue-500 focus:ring-offset-gray-900"
+                                />
+                              </td>
+                              <td className="p-4 font-medium text-white">{student.name}</td>
+                              <td className="p-4">{student.class}</td>
+                              <td className="p-4">
+                                <span className={`px-2 py-1 rounded text-xs font-bold ${
+                                  normalizeGender(student.gender) === 'L' 
+                                    ? 'bg-blue-900/50 text-blue-400 border border-blue-800' 
+                                    : 'bg-pink-900/50 text-pink-400 border border-pink-800'
+                                }`}>
+                                  {student.gender}
+                                </span>
+                              </td>
+                              <td className="p-4">{student.house || '-'}</td>
+                              <td className="p-4">{student.category || '-'}</td>
+                            </tr>
+                          );
+                        })}
+                        {students.length === 0 && (
+                          <tr>
+                            <td colSpan={6} className="p-8 text-center text-gray-500 italic">
+                              Tiada data murid. Sila muat naik data murid dahulu.
+                            </td>
+                          </tr>
+                        )}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Save Button */}
+                <div className="flex justify-end pt-4">
+                  <button 
+                    onClick={() => {
+                      setRegistrations(prev => {
+                        const others = prev.filter(r => r.eventId !== selectedEventId);
+                        return [...others, { eventId: selectedEventId, studentIds: currentSelections }];
+                      });
+                      setShowRegistrationSuccess(true);
+                    }}
+                    className="bg-green-600 hover:bg-green-700 text-white font-bold py-3 px-8 rounded-xl shadow-lg transform transition-transform active:scale-95 flex items-center gap-2"
+                  >
+                    <span>💾</span> Simpan Pendaftaran
+                  </button>
+                </div>
+
+              </div>
+            )}
+         </div>
+      </div>
+
+      {/* Popup Pendaftaran Berjaya */}
+      {showRegistrationSuccess && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-200">
+          <div className="bg-[#1f2937] border border-green-500/50 rounded-2xl p-8 max-w-sm w-full shadow-2xl text-center relative overflow-hidden">
+            <div className="absolute inset-0 bg-green-500/10 animate-pulse"></div>
+            <div className="relative z-10">
+              <div className="w-20 h-20 bg-green-500 rounded-full flex items-center justify-center mx-auto mb-4 shadow-[0_0_20px_rgba(34,197,94,0.4)]">
+                <span className="text-4xl">✅</span>
+              </div>
+              <h3 className="text-2xl font-bold text-white mb-2">Berjaya!</h3>
+              <p className="text-gray-300 mb-6">Pendaftaran acara telah berjaya dikemaskini.</p>
+              <button 
+                onClick={() => setShowRegistrationSuccess(false)}
+                className="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-6 rounded-lg shadow-md w-full transition-colors"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#111827] text-white font-sans selection:bg-blue-500/30">
+      {/* Header */}
+      <header className="border-b border-gray-800 bg-[#111827] px-6 py-4 flex items-center justify-between sticky top-0 z-10">
+        <div className="flex items-center gap-4">
+          <div className="w-10 h-10 bg-orange-500 rounded-lg flex items-center justify-center text-2xl shadow-lg">
+            🥇
+          </div>
+          <div>
+            <h1 className="text-xl font-bold tracking-tight">{schoolName} {schoolYear}</h1>
+            <p className="text-xs text-gray-400 font-medium tracking-wider uppercase">Sukan Tahunan {schoolYear}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 bg-gray-800/50 px-3 py-1.5 rounded-full text-sm text-gray-300 border border-gray-700">
+            <div className="w-2 h-2 rounded-full bg-gray-500"></div>
+            Offline
+          </div>
+          <button 
+            onClick={() => {
+              setIsAdmin(!isAdmin);
+              if (!isAdmin) setActiveTab('Tetapan');
+              else setActiveTab('Papan Markah');
+            }}
+            className={`flex items-center gap-2 transition-colors px-4 py-1.5 rounded-md text-sm font-medium border shadow-sm ${
+              isAdmin 
+                ? 'bg-red-600 hover:bg-red-700 border-red-500 text-white' 
+                : 'bg-gray-800 hover:bg-gray-700 border-gray-700 text-white'
+            }`}
+          >
+            {isAdmin ? '🚪 Logout' : '⚙️ Admin'}
+          </button>
+        </div>
+      </header>
+
+      {/* Navigation */}
+      <nav className="border-b border-gray-800 bg-[#111827] px-6">
+        <div className="flex gap-8 overflow-x-auto hide-scrollbar">
+          {navItems.map((item) => (
+            <button
+              key={item.name}
+              onClick={() => setActiveTab(item.name)}
+              className={`flex items-center gap-2 py-4 text-sm font-medium transition-colors whitespace-nowrap border-b-2 ${
+                activeTab === item.name
+                  ? 'border-blue-500 text-blue-400'
+                  : 'border-transparent text-gray-400 hover:text-gray-200 hover:border-gray-600'
+              }`}
+            >
+              <span>{item.icon}</span>
+              {item.name}
+            </button>
+          ))}
+        </div>
+      </nav>
+
+      {/* Main Content */}
+      <main className="p-6 max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-2 gap-6">
+        
+        {activeTab === 'Tetapan' && renderAdminPanel()}
+        
+        {activeTab === 'Daftar Peserta' && renderRegistrationPanel()}
+
+        {activeTab === 'Ranking' && (
+          <div className="flex flex-col items-center justify-center min-h-[50vh] space-y-8 animate-in fade-in duration-500">
+            <h2 className="text-3xl font-bold text-transparent bg-clip-text bg-gradient-to-r from-yellow-400 to-yellow-200 drop-shadow-sm text-center">
+              Anugerah Khas Kejohanan
+            </h2>
+            
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 w-full max-w-4xl px-4">
+              {/* Olahragawan */}
+              <button 
+                onClick={() => setShowOlahragawan(true)}
+                className="group relative overflow-hidden rounded-2xl bg-gradient-to-br from-yellow-900/50 to-yellow-800/30 p-1 shadow-2xl transition-all hover:scale-[1.02] hover:shadow-yellow-500/20 border border-yellow-500/30"
+              >
+                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-yellow-500/10 to-transparent -translate-x-full group-hover:animate-shine" />
+                <div className="relative flex flex-col items-center justify-center bg-[#1f2937]/90 h-48 rounded-xl p-6 backdrop-blur-sm">
+                  <span className="text-6xl mb-4 drop-shadow-lg transform group-hover:scale-110 transition-transform duration-300">🏃‍♂️</span>
+                  <h3 className="text-2xl font-black text-yellow-400 tracking-wider uppercase drop-shadow-md">Olahragawan</h3>
+                  <p className="text-yellow-200/60 text-xs mt-2 uppercase tracking-widest border border-yellow-500/20 px-3 py-1 rounded-full bg-yellow-900/20">Klik untuk lihat pemenang</p>
+                </div>
+              </button>
+
+              {/* Olahragawati */}
+              <button 
+                onClick={() => setShowOlahragawati(true)}
+                className="group relative overflow-hidden rounded-2xl bg-gradient-to-br from-yellow-900/50 to-yellow-800/30 p-1 shadow-2xl transition-all hover:scale-[1.02] hover:shadow-yellow-500/20 border border-yellow-500/30"
+              >
+                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-yellow-500/10 to-transparent -translate-x-full group-hover:animate-shine" />
+                <div className="relative flex flex-col items-center justify-center bg-[#1f2937]/90 h-48 rounded-xl p-6 backdrop-blur-sm">
+                  <span className="text-6xl mb-4 drop-shadow-lg transform group-hover:scale-110 transition-transform duration-300">🏃‍♀️</span>
+                  <h3 className="text-2xl font-black text-yellow-400 tracking-wider uppercase drop-shadow-md">Olahragawati</h3>
+                  <p className="text-yellow-200/60 text-xs mt-2 uppercase tracking-widest border border-yellow-500/20 px-3 py-1 rounded-full bg-yellow-900/20">Klik untuk lihat pemenang</p>
+                </div>
+              </button>
+
+              {/* Atlet Harapan Lelaki */}
+              <button 
+                onClick={() => setShowHarapanLelaki(true)}
+                className="group relative overflow-hidden rounded-2xl bg-gradient-to-br from-purple-900/50 to-purple-800/30 p-1 shadow-2xl transition-all hover:scale-[1.02] hover:shadow-purple-500/20 border border-purple-500/30"
+              >
+                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-purple-500/10 to-transparent -translate-x-full group-hover:animate-shine" />
+                <div className="relative flex flex-col items-center justify-center bg-[#1f2937]/90 h-48 rounded-xl p-6 backdrop-blur-sm">
+                  <span className="text-6xl mb-4 drop-shadow-lg transform group-hover:scale-110 transition-transform duration-300">🌟</span>
+                  <h3 className="text-xl font-black text-purple-400 tracking-wider uppercase drop-shadow-md">Atlet Harapan (L)</h3>
+                  <p className="text-purple-200/60 text-xs mt-2 uppercase tracking-widest border border-purple-500/20 px-3 py-1 rounded-full bg-purple-900/20">Bakat Muda Lelaki</p>
+                </div>
+              </button>
+
+              {/* Atlet Harapan Perempuan */}
+              <button 
+                onClick={() => setShowHarapanPerempuan(true)}
+                className="group relative overflow-hidden rounded-2xl bg-gradient-to-br from-pink-900/50 to-pink-800/30 p-1 shadow-2xl transition-all hover:scale-[1.02] hover:shadow-pink-500/20 border border-pink-500/30"
+              >
+                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-pink-500/10 to-transparent -translate-x-full group-hover:animate-shine" />
+                <div className="relative flex flex-col items-center justify-center bg-[#1f2937]/90 h-48 rounded-xl p-6 backdrop-blur-sm">
+                  <span className="text-6xl mb-4 drop-shadow-lg transform group-hover:scale-110 transition-transform duration-300">✨</span>
+                  <h3 className="text-xl font-black text-pink-400 tracking-wider uppercase drop-shadow-md">Atlet Harapan (P)</h3>
+                  <p className="text-pink-200/60 text-xs mt-2 uppercase tracking-widest border border-pink-500/20 px-3 py-1 rounded-full bg-pink-900/20">Bakat Muda Perempuan</p>
+                </div>
+              </button>
+            </div>
+
+            {/* Modals for Awards */}
+            {showOlahragawan && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-300">
+                <div className="bg-gradient-to-b from-[#1f2937] to-black border border-yellow-500/50 rounded-3xl p-8 max-w-md w-full text-center shadow-[0_0_50px_rgba(234,179,8,0.2)] relative overflow-hidden">
+                  <button onClick={() => setShowOlahragawan(false)} className="absolute top-4 right-4 text-gray-500 hover:text-white z-10 transition-colors">✕</button>
+                  <div className="relative z-10 flex flex-col items-center">
+                    <div className="w-24 h-24 bg-yellow-500/10 rounded-full flex items-center justify-center mb-6 border border-yellow-500/30 shadow-[0_0_30px_rgba(234,179,8,0.2)] animate-pulse">
+                      <span className="text-6xl">🏆</span>
+                    </div>
+                    <h3 className="text-3xl font-black text-yellow-400 uppercase tracking-widest mb-2">Olahragawan</h3>
+                    <div className="h-1 w-24 bg-gradient-to-r from-transparent via-yellow-500 to-transparent mx-auto mb-6"></div>
+                    <p className="text-gray-400 text-lg italic mb-8">Pemenang akan ditentukan berdasarkan pungutan pingat dan rekod kejohanan.</p>
+                    <div className="w-full p-4 bg-yellow-900/20 rounded-xl border border-yellow-500/10">
+                      <p className="text-yellow-200/80 text-xs font-mono tracking-widest animate-pulse">MENANTI KEPUTUSAN RASMI...</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {showOlahragawati && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-300">
+                <div className="bg-gradient-to-b from-[#1f2937] to-black border border-yellow-500/50 rounded-3xl p-8 max-w-md w-full text-center shadow-[0_0_50px_rgba(234,179,8,0.2)] relative overflow-hidden">
+                  <button onClick={() => setShowOlahragawati(false)} className="absolute top-4 right-4 text-gray-500 hover:text-white z-10 transition-colors">✕</button>
+                  <div className="relative z-10 flex flex-col items-center">
+                    <div className="w-24 h-24 bg-yellow-500/10 rounded-full flex items-center justify-center mb-6 border border-yellow-500/30 shadow-[0_0_30px_rgba(234,179,8,0.2)] animate-pulse">
+                      <span className="text-6xl">🏆</span>
+                    </div>
+                    <h3 className="text-3xl font-black text-yellow-400 uppercase tracking-widest mb-2">Olahragawati</h3>
+                    <div className="h-1 w-24 bg-gradient-to-r from-transparent via-yellow-500 to-transparent mx-auto mb-6"></div>
+                    <p className="text-gray-400 text-lg italic mb-8">Pemenang akan ditentukan berdasarkan pungutan pingat dan rekod kejohanan.</p>
+                    <div className="w-full p-4 bg-yellow-900/20 rounded-xl border border-yellow-500/10">
+                      <p className="text-yellow-200/80 text-xs font-mono tracking-widest animate-pulse">MENANTI KEPUTUSAN RASMI...</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {showHarapanLelaki && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-300">
+                <div className="bg-gradient-to-b from-[#1f2937] to-black border border-purple-500/50 rounded-3xl p-8 max-w-md w-full text-center shadow-[0_0_50px_rgba(168,85,247,0.2)] relative overflow-hidden">
+                  <button onClick={() => setShowHarapanLelaki(false)} className="absolute top-4 right-4 text-gray-500 hover:text-white z-10 transition-colors">✕</button>
+                  <div className="relative z-10 flex flex-col items-center">
+                    <div className="w-24 h-24 bg-purple-500/10 rounded-full flex items-center justify-center mb-6 border border-purple-500/30 shadow-[0_0_30px_rgba(168,85,247,0.2)] animate-pulse">
+                      <span className="text-6xl">🌟</span>
+                    </div>
+                    <h3 className="text-2xl font-black text-purple-400 uppercase tracking-widest mb-2">Atlet Harapan (L)</h3>
+                    <div className="h-1 w-24 bg-gradient-to-r from-transparent via-purple-500 to-transparent mx-auto mb-6"></div>
+                    <p className="text-gray-400 text-lg italic mb-8">Anugerah untuk atlet lelaki muda yang mempamerkan potensi luar biasa.</p>
+                    <div className="w-full p-4 bg-purple-900/20 rounded-xl border border-purple-500/10">
+                      <p className="text-purple-200/80 text-xs font-mono tracking-widest animate-pulse">CALON SEDANG DINILAI...</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {showHarapanPerempuan && (
+              <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-300">
+                <div className="bg-gradient-to-b from-[#1f2937] to-black border border-pink-500/50 rounded-3xl p-8 max-w-md w-full text-center shadow-[0_0_50px_rgba(236,72,153,0.2)] relative overflow-hidden">
+                  <button onClick={() => setShowHarapanPerempuan(false)} className="absolute top-4 right-4 text-gray-500 hover:text-white z-10 transition-colors">✕</button>
+                  <div className="relative z-10 flex flex-col items-center">
+                    <div className="w-24 h-24 bg-pink-500/10 rounded-full flex items-center justify-center mb-6 border border-pink-500/30 shadow-[0_0_30px_rgba(236,72,153,0.2)] animate-pulse">
+                      <span className="text-6xl">✨</span>
+                    </div>
+                    <h3 className="text-2xl font-black text-pink-400 uppercase tracking-widest mb-2">Atlet Harapan (P)</h3>
+                    <div className="h-1 w-24 bg-gradient-to-r from-transparent via-pink-500 to-transparent mx-auto mb-6"></div>
+                    <p className="text-gray-400 text-lg italic mb-8">Anugerah untuk atlet perempuan muda yang mempamerkan potensi luar biasa.</p>
+                    <div className="w-full p-4 bg-pink-900/20 rounded-xl border border-pink-500/10">
+                      <p className="text-pink-200/80 text-xs font-mono tracking-widest animate-pulse">CALON SEDANG DINILAI...</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTab === 'Papan Markah' && (
+          <>
+            {/* Left Column: Kedudukan Rumah */}
+            <section className="bg-[#1f2937] border border-gray-800 rounded-xl p-6 shadow-xl">
+              <div className="flex items-center gap-3 mb-6">
+                <span className="text-2xl">🏠</span>
+                <h2 className="text-xl font-bold">Kedudukan Rumah</h2>
+              </div>
+
+              <div className="space-y-4">
+                {houses.filter(h => h.visible).map((house) => (
+                  <div
+                    key={house.id}
+                    className={`${house.color} rounded-xl p-4 flex items-center justify-between shadow-lg transform transition-transform hover:scale-[1.01]`}
+                  >
+                    <div className="flex items-center gap-4">
+                      <div className="bg-black/20 w-12 h-12 rounded-lg flex items-center justify-center text-2xl font-bold shadow-inner">
+                        {house.rank}
+                      </div>
+                      <div>
+                        <h3 className="text-xl font-bold text-white tracking-wide">{house.name}</h3>
+                        <p className="text-white/80 text-xs font-medium mt-0.5">
+                          Pungutan: {house.e}E {house.p}P {house.g}G
+                        </p>
+                      </div>
+                    </div>
+                    <div className="text-5xl font-black text-white pr-2 drop-shadow-md">
+                      {house.score + (isMerentasDesaActive ? house.merentasDesa : 0) + (isSukantaraActive ? house.sukantara : 0)}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              
+              <p className="text-xs text-gray-400 mt-8 italic">
+                *Markah termasuk mata individu dan markah tambahan.
+              </p>
+            </section>
+
+            {/* Right Column: Jumlah Pingat */}
+            <section className="bg-[#1f2937] border border-gray-800 rounded-xl p-6 shadow-xl h-fit">
+              <div className="flex items-center gap-3 mb-6">
+                <span className="text-2xl">🥇</span>
+                <h2 className="text-xl font-bold">Jumlah Pingat</h2>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-gray-700 text-gray-400 text-sm">
+                      <th className="pb-3 font-semibold pl-2">Rumah</th>
+                      <th className="pb-3 text-center text-lg w-16">🥇</th>
+                      <th className="pb-3 text-center text-lg w-16">🥈</th>
+                      <th className="pb-3 text-center text-lg w-16">🥉</th>
+                      <th className="pb-3 text-center font-bold w-20">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-sm">
+                    {houses.filter(h => h.visible).map((house, index, array) => (
+                      <tr 
+                        key={house.id} 
+                        className={`border-b border-gray-800/50 hover:bg-gray-800/50 transition-colors ${index === array.length - 1 ? 'border-b-0' : ''}`}
+                      >
+                        <td className="py-4 pl-2 font-medium flex items-center gap-3">
+                          <span className={`text-[10px] ${house.dot}`}>●</span>
+                          {house.name}
+                        </td>
+                        <td className="py-4 text-center font-bold text-yellow-500 bg-gray-900/20">{house.e}</td>
+                        <td className="py-4 text-center font-bold text-gray-400 bg-gray-900/20">{house.p}</td>
+                        <td className="py-4 text-center font-bold text-orange-400 bg-gray-900/20">{house.g}</td>
+                        <td className="py-4 text-center font-bold text-blue-400 bg-gray-900/40 rounded-r-md">{house.e + house.p + house.g}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </>
+        )}
+
+        {activeTab === 'Senarai Atlet' && (
+          <div className="col-span-1 lg:col-span-2 space-y-6 animate-in fade-in duration-500">
+            <div className="bg-[#1f2937] border border-gray-800 rounded-xl p-6 shadow-xl">
+              <div className="flex items-center justify-between mb-6">
+                <div className="flex items-center gap-3">
+                  <span className="text-2xl">🏃‍♂️</span>
+                  <h2 className="text-xl font-bold">Senarai Atlet Sekolah</h2>
+                </div>
+                <div className="bg-blue-900/30 text-blue-400 px-4 py-2 rounded-lg border border-blue-800 text-sm font-bold">
+                  Jumlah: {students.length} Murid
+                </div>
+              </div>
+
+              {students.length > 0 ? (
+                <div className="overflow-x-auto rounded-lg border border-gray-700">
+                  <table className="w-full text-left text-sm text-gray-300">
+                    <thead className="bg-[#374151] text-white uppercase tracking-wider text-xs">
+                      <tr>
+                        {Object.keys(students[0]).map((key) => (
+                          <th key={key} className="p-4 font-bold border-b border-gray-600">
+                            {key.replace(/_/g, ' ')}
+                          </th>
+                        ))}
+                        <th className="p-4 font-bold border-b border-gray-600">ACARA DISERTAI</th>
+                        <th className="p-4 font-bold border-b border-gray-600 text-center">TINDAKAN</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-800 bg-[#111827]">
+                      {students.map((student, i) => {
+                        // Find events for this student
+                        // Assuming student has a unique ID or using Name as fallback
+                        const studentId = student.id || student.name; 
+                        const studentEvents = registrations
+                          .filter(r => r.studentIds && r.studentIds.includes(studentId))
+                          .map(r => {
+                             const ev = events.find(e => e.id === r.eventId);
+                             return ev ? ev.name : r.eventId;
+                          });
+
+                        return (
+                          <tr key={i} className="hover:bg-gray-800/50 transition-colors">
+                            {Object.values(student).map((val: any, j) => (
+                              <td key={j} className="p-4 border-b border-gray-800/50">
+                                {val}
+                              </td>
+                            ))}
+                            <td className="p-4 border-b border-gray-800/50">
+                              {studentEvents.length > 0 ? (
+                                <div className="flex flex-wrap gap-1">
+                                  {studentEvents.map((ev, k) => (
+                                    <span key={k} className="bg-blue-900/40 text-blue-300 text-[10px] px-2 py-0.5 rounded border border-blue-800/50">
+                                      {ev}
+                                    </span>
+                                  ))}
+                                </div>
+                              ) : (
+                                <span className="text-gray-600 text-xs italic">-</span>
+                              )}
+                            </td>
+                            <td className="p-4 border-b border-gray-800/50 text-center">
+                              <button 
+                                onClick={() => generateStudentCard(student)}
+                                className="bg-indigo-600 hover:bg-indigo-700 text-white text-xs px-3 py-1.5 rounded shadow-sm transition-colors flex items-center justify-center gap-1 mx-auto"
+                              >
+                                🖨️ Kad
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="text-center py-12 bg-[#111827] rounded-lg border border-gray-800 border-dashed">
+                  <span className="text-4xl block mb-3 opacity-50">📂</span>
+                  <p className="text-gray-400">Tiada data murid dijumpai.</p>
+                  <p className="text-sm text-gray-600 mt-1">Sila muat naik data murid di bahagian Admin.</p>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'Jadual' && (
+          <div className="col-span-1 lg:col-span-2 text-center py-20 text-gray-500">
+            <span className="text-4xl block mb-4">🚧</span>
+            <p>Halaman ini sedang dikemaskini.</p>
+          </div>
+        )}
+
+      </main>
+    </div>
+  );
+}
